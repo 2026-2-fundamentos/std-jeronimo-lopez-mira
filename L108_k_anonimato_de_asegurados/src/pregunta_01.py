@@ -80,4 +80,140 @@ def pregunta_01():
         }
     """
 
-    raise NotImplementedError
+from pathlib import Path
+import json
+import pandas as pd
+
+
+def pregunta_01():
+    data_path = Path("data/insurance.csv.gz")
+    output_dir = Path("submission")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    df = pd.read_csv(data_path)
+
+    # Cuasi-identificadores originales y métricas base
+    original_qis = ["age", "sex", "bmi", "children", "region"]
+    original_sizes = df.groupby(original_qis, dropna=False).size()
+    original_k = int(original_sizes.min())
+    original_unique_records = int(original_sizes[original_sizes == 1].sum())
+
+    # Variables generalizadas
+    df["age_group"] = pd.cut(
+        df["age"],
+        bins=[17, 29, 39, 49, 64],
+        labels=["18-29", "30-39", "40-49", "50-64"],
+    ).astype(str)
+
+    df["bmi_group"] = pd.cut(
+        df["bmi"],
+        bins=[-float("inf"), 18.5, 25.0, 30.0, float("inf")],
+        right=False,
+        labels=["bajo peso", "normal", "sobrepeso", "obesidad"],
+    ).astype(str)
+
+    df["children_group"] = pd.cut(
+        df["children"],
+        bins=[-1, 0, 2, float("inf")],
+        labels=["0", "1-2", "3+"],
+    ).astype(str)
+
+    schemes_qis = {
+        "with_children": [
+            "age_group",
+            "sex",
+            "bmi_group",
+            "children_group",
+            "region",
+        ],
+        "without_children": [
+            "age_group",
+            "sex",
+            "bmi_group",
+            "region",
+        ],
+    }
+
+    k_threshold = 5
+    schemes_report = {}
+    published_dfs_by_scheme = {}
+
+    for scheme_name, qis in schemes_qis.items():
+        class_sizes = df.groupby(qis, dropna=False)["age"].transform("size")
+        published_mask = class_sizes >= k_threshold
+
+        grouped = df.groupby(qis, dropna=False)
+        sizes_per_class = grouped.size()
+
+        equivalence_classes = int(len(sizes_per_class))
+        k_before_suppression = int(sizes_per_class.min())
+        suppressed_records = int((~published_mask).sum())
+        published_records = int(published_mask.sum())
+
+        published_df = df.loc[published_mask].copy()
+        published_dfs_by_scheme[scheme_name] = published_df
+
+        pub_grouped = published_df.groupby(qis, dropna=False)
+        pub_sizes = pub_grouped.size()
+        published_classes = int(len(pub_sizes))
+
+        smoker_nunique = pub_grouped["smoker"].nunique(dropna=False)
+        non_diverse_classes_mask = smoker_nunique <= 1
+        classes_without_smoker_diversity = int(non_diverse_classes_mask.sum())
+
+        non_diverse_keys = set(smoker_nunique[non_diverse_classes_mask].index)
+        if len(qis) == 1:
+            row_keys = published_df[qis[0]]
+        else:
+            row_keys = list(zip(*(published_df[col] for col in qis)))
+
+        records_without_smoker_diversity = int(
+            pd.Series(row_keys, index=published_df.index).isin(non_diverse_keys).sum()
+        )
+
+        schemes_report[scheme_name] = {
+            "quasi_identifiers": qis,
+            "equivalence_classes": equivalence_classes,
+            "k_before_suppression": k_before_suppression,
+            "suppressed_records": suppressed_records,
+            "published_records": published_records,
+            "published_classes": published_classes,
+            "classes_without_smoker_diversity": classes_without_smoker_diversity,
+            "records_without_smoker_diversity": records_without_smoker_diversity,
+        }
+
+    # Seleccionar el esquema que suprime menos registros
+    selected_scheme = min(
+        schemes_report.keys(),
+        key=lambda name: schemes_report[name]["suppressed_records"],
+    )
+
+    selected_qis = schemes_qis[selected_scheme]
+    selected_published_df = published_dfs_by_scheme[selected_scheme].sort_index()
+
+    smoker_original_bool = df["smoker"].astype(str).str.strip().str.lower().eq("yes")
+    smoker_published_bool = (
+        selected_published_df["smoker"].astype(str).str.strip().str.lower().eq("yes")
+    )
+
+    report = {
+        "original_k": original_k,
+        "original_unique_records": original_unique_records,
+        "schemes": schemes_report,
+        "selected_scheme": selected_scheme,
+        "mean_charges_original": float(df["charges"].mean()),
+        "mean_charges_published": float(selected_published_df["charges"].mean()),
+        "smoker_rate_original": float(smoker_original_bool.mean()),
+        "smoker_rate_published": float(smoker_published_bool.mean()),
+    }
+
+    with (output_dir / "privacy_report.json").open("w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2, ensure_ascii=False)
+
+    output_columns = [*selected_qis, "smoker", "charges"]
+    selected_published_df[output_columns].to_csv(
+        output_dir / "insurance_published.csv",
+        index=False,
+    )
+
+    return report

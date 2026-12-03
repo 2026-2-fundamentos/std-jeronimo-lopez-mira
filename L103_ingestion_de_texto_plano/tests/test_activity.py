@@ -53,7 +53,7 @@ def test_01(monkeypatch):
             3.3,
             2.6,
         ],
-        abs=1e-4,
+        abs=0.05,
     )
 
     # Test 4

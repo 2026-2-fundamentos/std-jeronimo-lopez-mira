@@ -48,4 +48,133 @@ def main():
         }
     """
 
-    raise NotImplementedError
+import json
+import math
+import re
+from pathlib import Path
+import pandas as pd
+
+
+REQUIRED_COLUMNS = [
+    "supplier_id",
+    "supplier",
+    "country",
+    "city",
+    "purchase_date",
+    "amount",
+    "discount",
+    "weight",
+    "units",
+    "unit_price",
+    "contact_email",
+]
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _normalize_column(name: str) -> str:
+    cleaned = name.replace("\ufeff", "").strip().lower()
+    return re.sub(r"\s+", "_", cleaned)
+
+
+def _is_missing(value: str) -> bool:
+    stripped = value.strip()
+    return stripped == "" or stripped.upper() == "N/A"
+
+
+def _is_invalid_unit(value: str) -> bool:
+    if _is_missing(value):
+        return False
+    try:
+        num = float(value.strip())
+    except ValueError:
+        return False
+    if math.isnan(num) or math.isinf(num):
+        return False
+    return not (num > 0 and num.is_integer())
+
+
+def _resolve_base_dir() -> Path:
+    here = Path(__file__).resolve().parent
+    if (here / "data").exists():
+        return here
+    return here.parent
+
+
+def main() -> dict:
+    base_dir = _resolve_base_dir()
+    input_path = base_dir / "data" / "ventas.csv.gz"
+    output_dir = base_dir / "submission"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / "data_quality_report.json"
+
+    df = pd.read_csv(
+        input_path,
+        dtype=str,
+        keep_default_na=False,
+        encoding="utf-8",
+    )
+    df.columns = [_normalize_column(col) for col in df.columns]
+
+    present_columns = set(df.columns)
+    required_set = set(REQUIRED_COLUMNS)
+
+    missing_required_columns = sorted(required_set - present_columns)
+    unexpected_columns = sorted(present_columns - required_set)
+
+    duplicate_row_count = int(df.duplicated(keep="first").sum())
+
+    if "supplier_id" in df.columns:
+        duplicate_supplier_id_row_count = int(
+            df.duplicated(subset=["supplier_id"], keep=False).sum()
+        )
+    else:
+        duplicate_supplier_id_row_count = 0
+
+    missing_value_count_by_column = {
+        col: int(sum(_is_missing(val) for val in df[col]))
+        for col in df.columns
+    }
+
+    if "contact_email" in df.columns:
+        invalid_email_count = int(
+            sum(not bool(EMAIL_PATTERN.fullmatch(val)) for val in df["contact_email"])
+        )
+    else:
+        invalid_email_count = 0
+
+    if "units" in df.columns:
+        invalid_unit_count = int(
+            sum(_is_invalid_unit(val) for val in df["units"])
+        )
+    else:
+        invalid_unit_count = 0
+
+    if "country" in df.columns:
+        country_values = sorted(
+            {val for val in df["country"] if not _is_missing(val)}
+        )
+    else:
+        country_values = []
+
+    report = {
+        "row_count": int(len(df)),
+        "column_count": int(len(df.columns)),
+        "missing_required_columns": missing_required_columns,
+        "unexpected_columns": unexpected_columns,
+        "duplicate_row_count": duplicate_row_count,
+        "duplicate_supplier_id_row_count": duplicate_supplier_id_row_count,
+        "missing_value_count_by_column": missing_value_count_by_column,
+        "invalid_email_count": invalid_email_count,
+        "invalid_unit_count": invalid_unit_count,
+        "country_values": country_values,
+    }
+
+    with output_path.open("w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2, ensure_ascii=False)
+
+    return report
+
+
+if __name__ == "__main__":
+    main()

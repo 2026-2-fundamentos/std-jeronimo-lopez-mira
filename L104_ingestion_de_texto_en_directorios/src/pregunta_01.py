@@ -26,4 +26,37 @@ def pregunta_01():
         ...
     """
 
-    raise NotImplementedError
+from pathlib import Path
+import pandas as pd
+
+
+def _build_dataset(split_dir: Path) -> pd.DataFrame:
+    rows = []
+
+    for sentiment_dir in sorted(split_dir.iterdir()):
+        if not sentiment_dir.is_dir():
+            continue
+
+        target = sentiment_dir.name
+
+        for txt_file in sorted(sentiment_dir.glob("*.txt")):
+            phrase = txt_file.read_text(encoding="utf-8").strip()
+            rows.append({"phrase": phrase, "target": target})
+
+    return pd.DataFrame(rows, columns=["phrase", "target"])
+
+
+def pregunta_01():
+    base_dir = Path(__file__).resolve().parent.parent
+    data_dir = base_dir / "data"
+    output_dir = base_dir / "submission"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    for split in ("train", "test"):
+        df = _build_dataset(data_dir / split)
+        output_path = output_dir / f"{split}_dataset.csv"
+        df.to_csv(output_path, index=False, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    pregunta_01()

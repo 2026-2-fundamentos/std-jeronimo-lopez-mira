@@ -25,3 +25,10 @@
 --
 --  Escriba su consulta debajo de esta línea.
 --
+
+SELECT
+    CAST(strftime('%Y', c23) AS INT) AS YEAR,
+    AVG(c21) AS "avg(c21)"
+FROM tbl2
+GROUP BY YEAR
+ORDER BY YEAR ASC;
